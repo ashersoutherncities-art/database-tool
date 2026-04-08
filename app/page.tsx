@@ -1,101 +1,114 @@
-import Image from "next/image";
+'use client';
+import { useState, useEffect, useCallback } from 'react';
+import { DatabaseRecord, RecordType } from './types';
+import { searchRecords, deleteRecord, exportToCSV, importFromCSV, loadSampleData, getDashboardStats } from './store';
+import Dashboard from './components/Dashboard';
+import DataTable from './components/DataTable';
+import RecordModal from './components/RecordModal';
+import ImportExportModal from './components/ImportExportModal';
+
+type Tab = 'dashboard' | 'subcontractors' | 'vendors' | 'lenders';
+
+const TYPE_MAP: { [key: string]: RecordType } = { subcontractors: 'subcontractor', vendors: 'vendor', lenders: 'lender' };
 
 export default function Home() {
-  return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+  const [activeTab, setActiveTab] = useState<Tab>('dashboard');
+  const [records, setRecords] = useState<DatabaseRecord[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'inactive'>('');
+  const [showModal, setShowModal] = useState(false);
+  const [editRecord, setEditRecord] = useState<DatabaseRecord | null>(null);
+  const [showImportExport, setShowImportExport] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+  const refresh = useCallback(() => {
+    const type = TYPE_MAP[activeTab];
+    setRecords(searchRecords(searchQuery, type, statusFilter || undefined));
+  }, [activeTab, searchQuery, statusFilter]);
+
+  useEffect(() => { loadSampleData(); setMounted(true); }, []);
+  useEffect(() => { if (mounted) refresh(); }, [mounted, refresh]);
+
+  const handleDelete = (id: string) => { if (confirm('Delete this record?')) { deleteRecord(id); refresh(); } };
+  const handleEdit = (record: DatabaseRecord) => { setEditRecord(record); setShowModal(true); };
+  const handleAdd = () => { setEditRecord(null); setShowModal(true); };
+
+  const handleExport = () => {
+    const csv = exportToCSV(TYPE_MAP[activeTab]);
+    if (!csv) { alert('No data to export'); return; }
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url;
+    a.download = `sce_${activeTab}_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click(); URL.revokeObjectURL(url);
+  };
+
+  const handleImport = (csv: string) => {
+    const result = importFromCSV(csv);
+    alert(`Import complete: ${result.added} added, ${result.duplicates} duplicates skipped, ${result.errors} errors`);
+    refresh();
+  };
+
+  if (!mounted) return <div className="flex items-center justify-center min-h-screen"><div className="text-neutral-500">Loading...</div></div>;
+
+  const stats = getDashboardStats();
+
+  const tabs: { key: Tab; label: string; count?: number }[] = [
+    { key: 'dashboard', label: '📊 Dashboard' },
+    { key: 'subcontractors', label: '🔨 Subcontractors', count: stats.totalSubs },
+    { key: 'vendors', label: '📦 Vendors', count: stats.totalVendors },
+    { key: 'lenders', label: '💰 Lenders', count: stats.totalLenders },
+  ];
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-neutral-800 bg-neutral-950/80 backdrop-blur-sm sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 py-4">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h1 className="text-2xl font-bold text-white">SCE Database</h1>
+              <p className="text-sm text-neutral-500">Southern Cities Enterprises</p>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setShowImportExport(true)} className="btn btn-secondary btn-sm">📥 Import CSV</button>
+              <button onClick={handleExport} className="btn btn-secondary btn-sm">📤 Export CSV</button>
+              {activeTab !== 'dashboard' && <button onClick={handleAdd} className="btn btn-primary btn-sm">+ Add New</button>}
+            </div>
+          </div>
+          <div className="flex gap-1 overflow-x-auto">
+            {tabs.map(t => (
+              <button key={t.key} onClick={() => setActiveTab(t.key)} className={`tab whitespace-nowrap ${activeTab === t.key ? 'tab-active' : 'tab-inactive'}`}>
+                {t.label}{t.count !== undefined && <span className="ml-1.5 opacity-70">({t.count})</span>}
+              </button>
+            ))}
+          </div>
         </div>
+      </header>
+
+      {activeTab !== 'dashboard' && (
+        <div className="max-w-7xl mx-auto px-4 py-4">
+          <div className="flex gap-3">
+            <div className="flex-1 relative">
+              <input type="text" placeholder="Search by name, license #, contact, notes..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="input pl-10" />
+              <span className="absolute left-3 top-2.5 text-neutral-500">🔍</span>
+            </div>
+            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)} className="select-field w-40">
+              <option value="">All Status</option><option value="active">Active</option><option value="inactive">Inactive</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      <main className="max-w-7xl mx-auto px-4 pb-8">
+        {activeTab === 'dashboard' ? (
+          <Dashboard stats={stats} onNavigate={setActiveTab} />
+        ) : (
+          <DataTable records={records} type={TYPE_MAP[activeTab]} onEdit={handleEdit} onDelete={handleDelete} />
+        )}
       </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+      {showModal && <RecordModal record={editRecord} defaultType={TYPE_MAP[activeTab]} onClose={() => { setShowModal(false); setEditRecord(null); }} onSave={() => { setShowModal(false); setEditRecord(null); refresh(); }} />}
+      {showImportExport && <ImportExportModal onClose={() => setShowImportExport(false)} onImport={handleImport} />}
     </div>
   );
 }
